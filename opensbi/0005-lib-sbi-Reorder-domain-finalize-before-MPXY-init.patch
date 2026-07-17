@@ -1,0 +1,54 @@
+From 30906e418dc1fb0748ea9e2ba9a33b33962429c5 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Sun, 8 Mar 2026 23:50:59 -0700
+Subject: [PATCH 05/14] lib: sbi: Reorder domain finalize before MPXY init
+
+Move sbi_domain_finalize() before sbi_mpxy_init() so that TEE
+dispatchers can bind to their target domains during MPXY channel
+initialization. Without this, the domain lookup by name would fail
+since domains are not yet populated.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ lib/sbi/sbi_init.c | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/lib/sbi/sbi_init.c b/lib/sbi/sbi_init.c
+index 5259064b..f0a925be 100644
+--- a/lib/sbi/sbi_init.c
++++ b/lib/sbi/sbi_init.c
+@@ -319,16 +319,12 @@ static void __noreturn init_coldboot(struct sbi_scratch *scratch, u32 hartid)
+ 		sbi_hart_hang();
+ 	}
+ 
+-	rc = sbi_mpxy_init(scratch);
+-	if (rc) {
+-		sbi_printf("%s: mpxy init failed (error %d)\n", __func__, rc);
+-		sbi_hart_hang();
+-	}
+-
+ 	/*
+ 	 * Note: Finalize domains after HSM initialization
+ 	 * Note: Finalize domains before HART PMP configuration so
+ 	 * that we use correct domain for configuring PMP.
++	 * Note: Finalize domains before MPXY init so that TEE
++	 * dispatchers can bind to their target domains.
+ 	 */
+ 	rc = sbi_domain_finalize(scratch);
+ 	if (rc) {
+@@ -337,6 +333,12 @@ static void __noreturn init_coldboot(struct sbi_scratch *scratch, u32 hartid)
+ 		sbi_hart_hang();
+ 	}
+ 
++	rc = sbi_mpxy_init(scratch);
++	if (rc) {
++		sbi_printf("%s: mpxy init failed (error %d)\n", __func__, rc);
++		sbi_hart_hang();
++	}
++
+ 	/*
+ 	 * Note: Platform final initialization should be after finalizing
+ 	 * domains so that it sees correct domain assignment and PMP
+-- 
+2.25.1
+

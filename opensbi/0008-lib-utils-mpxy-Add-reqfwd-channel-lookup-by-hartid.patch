@@ -1,0 +1,94 @@
+From 515c342cbe2e0f5b23758d9676e76fba764ef5f1 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Mon, 9 Mar 2026 00:09:28 -0700
+Subject: [PATCH 08/14] lib: utils: mpxy: Add reqfwd channel lookup by hartid
+
+Add mpxy_reqfwd_find_channel_by_hartid() to allow TEE dispatchers
+to find the per-hart reqfwd channel for message forwarding. Each
+hart has its own reqfwd channel, and the TEE dispatcher needs to
+locate it based on the current hart when forwarding messages.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ include/sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h | 12 +++++++++
+ lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c       | 29 +++++++++++++++++++++
+ 2 files changed, 41 insertions(+)
+
+diff --git a/include/sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h b/include/sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h
+index ffcb6340..b381c503 100644
+--- a/include/sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h
++++ b/include/sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h
+@@ -119,4 +119,16 @@ int mpxy_reqfwd_forward_message(struct sbi_mpxy_channel *channel,
+ 				unsigned long *ack_len,
+ 				mpxy_reqfwd_transform_fn transform_fn);
+ 
++/**
++ * Find request forward channel by hartid
++ *
++ * Each reqfwd channel is associated with a specific hart. This function
++ * searches the registered reqfwd channels and returns the MPXY channel
++ * for the specified hartid.
++ *
++ * @param hartid: The hart ID to search for
++ * @return Pointer to the MPXY channel, or NULL if not found
++ */
++struct sbi_mpxy_channel *mpxy_reqfwd_find_channel_by_hartid(u32 hartid);
++
+ #endif
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+index f4358d06..2320f482 100644
+--- a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+@@ -53,6 +53,8 @@ struct mpxy_reqfwd {
+ 	u32 rx_max_len;
+ 	/* Length of responce of current message */
+ 	unsigned long ack_len;
++	/* List node for reqfwd instance tracking */
++	struct sbi_dlist node;
+ };
+ 
+ static int retrieve_message(struct mpxy_reqfwd *reqfwd,
+@@ -86,6 +88,30 @@ static int retrieve_message(struct mpxy_reqfwd *reqfwd,
+ 	return rc;
+ }
+ 
++/** List to track all registered reqfwd instances for hartid lookup */
++static SBI_LIST_HEAD(mpxy_reqfwd_list);
++
++/**
++ * Find request forward channel by hartid
++ *
++ * Each reqfwd channel is associated with a specific hart. This function
++ * searches the registered reqfwd channels and returns the MPXY channel
++ * for the specified hartid.
++ *
++ * @param hartid: The hart ID to search for
++ * @return Pointer to the MPXY channel, or NULL if not found
++ */
++struct sbi_mpxy_channel *mpxy_reqfwd_find_channel_by_hartid(u32 hartid)
++{
++	struct mpxy_reqfwd *reqfwd;
++
++	sbi_list_for_each_entry(reqfwd, &mpxy_reqfwd_list, node)
++		if (reqfwd->hartid == hartid)
++			return &reqfwd->channel;
++
++	return NULL;
++}
++
+ int mpxy_reqfwd_forward_message(struct sbi_mpxy_channel *channel,
+ 				struct rpmi_message_header *header,
+ 				void *tx, u32 tx_len,
+@@ -281,6 +307,9 @@ static int mpxy_reqfwd_init(const void *fdt, int nodeoff,
+ 		return rc;
+ 	}
+ 
++	/* Add to reqfwd list for hartid lookup */
++	sbi_list_add_tail(&reqfwd->node, &mpxy_reqfwd_list);
++
+ 	return SBI_OK;
+ }
+ 
+-- 
+2.25.1
+

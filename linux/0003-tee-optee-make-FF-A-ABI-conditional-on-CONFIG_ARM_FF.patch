@@ -1,0 +1,51 @@
+From 907d30fd706d208c34a8816ee50508c92ffd3de9 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Tue, 6 Jan 2026 14:44:30 +0800
+Subject: [PATCH 3/7] tee: optee: make FF-A ABI conditional on
+ CONFIG_ARM_FFA_TRANSPORT
+
+Only build and register FF-A ABI support when ARM FF-A
+transport is enable.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ drivers/tee/optee/Makefile        | 2 +-
+ drivers/tee/optee/optee_private.h | 8 ++++++++
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/tee/optee/Makefile b/drivers/tee/optee/Makefile
+index f58fa5680a9e..3603b26ffe82 100644
+--- a/drivers/tee/optee/Makefile
++++ b/drivers/tee/optee/Makefile
+@@ -9,7 +9,7 @@ optee-objs += supp.o
+ optee-objs += device.o
+ optee-$(CONFIG_HAVE_ARM_SMCCC) += conduit_arm.o
+ optee-objs += optee_abi.o
+-optee-objs += ffa_abi.o
++optee-$(CONFIG_ARM_FFA_TRANSPORT) += ffa_abi.o
+ 
+ # for tracing framework to find optee_trace.h
+ CFLAGS_optee_abi.o := -I$(src)
+diff --git a/drivers/tee/optee/optee_private.h b/drivers/tee/optee/optee_private.h
+index 140dbbedf90d..aa8a9f0bf054 100644
+--- a/drivers/tee/optee/optee_private.h
++++ b/drivers/tee/optee/optee_private.h
+@@ -393,7 +393,15 @@ static inline void reg_pair_from_64(u32 *reg0, u32 *reg1, u64 val)
+ /* Registration of the ABIs */
+ int optee_smc_abi_register(void);
+ void optee_smc_abi_unregister(void);
++#ifdef CONFIG_ARM_FFA_TRANSPORT
+ int optee_ffa_abi_register(void);
+ void optee_ffa_abi_unregister(void);
++#else
++static inline int optee_ffa_abi_register(void)
++{
++    return -EOPNOTSUPP;
++}
++static inline void optee_ffa_abi_unregister(void) {}
++#endif
+ 
+ #endif /*OPTEE_PRIVATE_H*/
+-- 
+2.25.1
+

@@ -1,0 +1,591 @@
+From 065e42997421da77ad533ea95fea39beab8d0e30 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Sun, 8 Mar 2026 23:50:28 -0700
+Subject: [PATCH 04/14] lib: utils: mpxy: Add RPMI TEE service group and
+ dispatcher framework
+
+Add MPXY driver for RPMI TEE service group as defined in the RPMI
+specification. This introduces a dispatcher abstraction layer that
+allows different TEE implementations (e.g., OP-TEE) to be plugged
+in via tee-impl-id in device tree.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ include/sbi_utils/mailbox/rpmi_msgprot.h |  17 ++
+ include/sbi_utils/tee/tee_dispatcher.h   |  98 +++++++++
+ lib/utils/mpxy/Kconfig                   |  19 ++
+ lib/utils/mpxy/fdt_mpxy_rpmi_tee.c       | 241 +++++++++++++++++++++++
+ lib/utils/mpxy/objects.mk                |   3 +
+ lib/utils/tee/objects.mk                 |   8 +
+ lib/utils/tee/tee_dispatcher.c           | 107 ++++++++++
+ platform/generic/configs/defconfig       |   1 +
+ 8 files changed, 494 insertions(+)
+ create mode 100644 include/sbi_utils/tee/tee_dispatcher.h
+ create mode 100644 lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+ create mode 100644 lib/utils/tee/objects.mk
+ create mode 100644 lib/utils/tee/tee_dispatcher.c
+
+diff --git a/include/sbi_utils/mailbox/rpmi_msgprot.h b/include/sbi_utils/mailbox/rpmi_msgprot.h
+index adec4d88..43b23de5 100644
+--- a/include/sbi_utils/mailbox/rpmi_msgprot.h
++++ b/include/sbi_utils/mailbox/rpmi_msgprot.h
+@@ -222,6 +222,7 @@ enum rpmi_servicegroup_id {
+ 	RPMI_SRVGRP_PERFORMANCE = 0x0000A,
+ 	RPMI_SRVGRP_MANAGEMENT_MODE = 0x000B,
+ 	RPMI_SRVGRP_REQFWD = 0x000D,
++	RPMI_SRVGRP_TEE = 0x000E,
+ 	RPMI_SRVGRP_ID_MAX_COUNT,
+ 
+ 	/* Reserved range for service groups */
+@@ -985,6 +986,22 @@ struct rpmi_mm_communicate_rsp {
+ 	u32 mm_comm_retdata_size;
+ };
+ 
++/** RPMI TEE ServiceGroup Service IDs */
++enum rpmi_tee_service_id {
++	RPMI_TEE_SRV_ENABLE_NOTIFICATION = 0x01,
++	RPMI_TEE_SRV_GET_ATTRIBUTES = 0x02,
++	RPMI_TEE_SRV_COMMUNICATE = 0x03,
++	RPMI_TEE_SRV_MAX_COUNT,
++};
++
++/** TEE_GET_ATTRIBUTES response */
++struct rpmi_tee_get_attributes_resp {
++	s32 status;
++	u32 tee_impl_id;
++	u32 comm_req_regs;
++	u32 comm_resp_regs;
++};
++
+ /** RPMI Request Forward ServiceGroup Service IDs */
+ enum rpmi_reqfwd_service_id {
+ 	RPMI_REQFWD_SRV_ENABLE_NOTIFICATION = 0x01,
+diff --git a/include/sbi_utils/tee/tee_dispatcher.h b/include/sbi_utils/tee/tee_dispatcher.h
+new file mode 100644
+index 00000000..ee8a511b
+--- /dev/null
++++ b/include/sbi_utils/tee/tee_dispatcher.h
+@@ -0,0 +1,98 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 SiFive Inc.
++ *
++ * TEE Dispatcher Interface
++ *
++ * This interface provides an abstraction layer for different TEE
++ * implementations. Each TEE implementation (e.g., OP-TEE) registers
++ * a dispatcher that handles TEE-specific operations.
++ */
++
++#ifndef __TEE_DISPATCHER_H__
++#define __TEE_DISPATCHER_H__
++
++#include <sbi/sbi_types.h>
++#include <sbi/sbi_list.h>
++#include <sbi_utils/mailbox/rpmi_msgprot.h>
++
++/**
++ * TEE Attributes
++ * Returned by TEE_GET_ATTRIBUTES service
++ */
++struct tee_attributes {
++	/** TEE implementation identifier */
++	u32 tee_impl_id;
++	/** Number of XLEN-bit values in TEE_COMMUNICATE request */
++	u32 comm_req_regs;
++	/** Number of XLEN-bit values in TEE_COMMUNICATE response */
++	u32 comm_resp_regs;
++};
++
++/**
++ * TEE Dispatcher
++ * Represents a registered TEE implementation
++ */
++struct tee_dispatcher {
++	/** List node for dispatcher registry */
++	struct sbi_dlist node;
++	/** TEE implementation ID */
++	u32 impl_id;
++	/** Name of the TEE */
++	const char *name;
++	/** Dispatcher operations */
++	const struct tee_dispatcher_ops *ops;
++	/** Dispatcher-specific context */
++	void *context;
++};
++
++/**
++ * TEE Dispatcher Operations
++ */
++struct tee_dispatcher_ops {
++	/**
++	 * Get TEE attributes (mandatory)
++	 * @param dispatcher: TEE dispatcher instance
++	 * @param attr: Output attributes structure
++	 * @return 0 on success, negative error code on failure
++	 */
++	int (*get_attributes)(const struct tee_dispatcher *dispatcher,
++			      struct tee_attributes *attr);
++
++	/**
++	 * Invoke TEE service (mandatory)
++	 * Data format is implementation-specific.
++	 * @param dispatcher: TEE dispatcher instance
++	 * @param tx_data: Request data buffer (implementation-specific format)
++	 * @param tx_len: Size of request data
++	 * @param rx_data: Response data buffer (implementation-specific format)
++	 * @param rx_max_len: Maximum size of response buffer
++	 * @param rx_len: Actual size of response data written
++	 * @return 0 on success, negative error code on failure
++	 */
++	int (*communicate)(const struct tee_dispatcher *dispatcher,
++			   void *tx_data, u32 tx_len,
++			   void *rx_data, u32 rx_max_len,
++			   unsigned long *rx_len);
++
++	/**
++	 * Enter TEE domain (optional, for domain-based TEEs)
++	 * @param dispatcher: TEE dispatcher instance
++	 * @return 0 on success, negative error code on failure
++	 */
++	int (*domain_enter)(const struct tee_dispatcher *dispatcher);
++};
++
++/**
++ * Setup TEE dispatcher from device tree
++ * @param fdt: Flattened device tree pointer
++ * @param nodeoff: Node offset in device tree
++ * @param dispatcher: Output dispatcher pointer
++ * @return 0 on success, negative error code on failure
++ */
++int tee_dispatcher_setup(const void *fdt, int nodeoff,
++			 struct tee_dispatcher **dispatcher);
++
++#endif /* __TEE_DISPATCHER_H__ */
++
+diff --git a/lib/utils/mpxy/Kconfig b/lib/utils/mpxy/Kconfig
+index 63a0404c..4a0fae2e 100644
+--- a/lib/utils/mpxy/Kconfig
++++ b/lib/utils/mpxy/Kconfig
+@@ -45,4 +45,23 @@ config FDT_MPXY_RPMI_REQFWD
+ 	depends on FDT_MPXY
+ 	default n
+ 
++config FDT_MPXY_RPMI_TEE
++	bool "MPXY driver for RPMI TEE service group"
++	depends on FDT_MPXY
++	select FDT_TEE
++	default n
++
++if FDT_MPXY_RPMI_TEE
++
++menu "TEE Dispatcher Support"
++
++config FDT_TEE
++	bool "FDT based TEE dispatcher support"
++	depends on FDT
++	default y
++
++endmenu
++
++endif
++
+ endmenu
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+new file mode 100644
+index 00000000..04b6a330
+--- /dev/null
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+@@ -0,0 +1,241 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2025 Andes Technology Corporation.
++ * Copyright (c) 2026 SiFive Inc.
++ *
++ * Generic TEE Service Group for MPXY RPMI
++ *
++ * This implementation follows the RPMI TEE Service Group specification
++ * and delegates TEE-specific operations to registered dispatchers.
++ */
++
++#include <libfdt.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_heap.h>
++#include <sbi/sbi_mpxy.h>
++#include <sbi/sbi_scratch.h>
++#include <sbi/sbi_string.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h>
++#include <sbi_utils/mailbox/rpmi_mailbox.h>
++#include <sbi_utils/tee/tee_dispatcher.h>
++
++/**
++ * TEE MPXY channel context
++ *
++ * This structure represents a per-hart TEE Service Group MPXY channel.
++ * Each hart has its own mpxy_tee instance that routes TEE_COMMUNICATE
++ * requests to the appropriate TEE dispatcher.
++ */
++struct mpxy_tee {
++	/** TEE dispatcher shared across harts for same TEE Implementation */
++	struct tee_dispatcher *dispatcher;
++	/** TEE attributes */
++	struct tee_attributes attrs;
++	/** RPMI channel attributes for MPXY */
++	struct mpxy_rpmi_channel_attrs msgprot_attrs;
++	/** MPXY channel instance */
++	struct sbi_mpxy_channel channel;
++};
++
++/**
++ * Read RPMI message protocol attributes
++ */
++static int mpxy_tee_read_attributes(struct sbi_mpxy_channel *channel,
++				    u32 *outmem, u32 base_attr_id,
++				    u32 attr_count)
++{
++	struct mpxy_tee *tee =
++		container_of(channel, struct mpxy_tee, channel);
++	u32 end_id = base_attr_id + attr_count - 1;
++
++	if (end_id >= MPXY_MSGPROT_RPMI_ATTR_MAX_ID ||
++	    base_attr_id < MPXY_MSGPROT_RPMI_ATTR_SERVICEGROUP_ID)
++		return SBI_EBAD_RANGE;
++
++	sbi_memcpy(outmem,
++		   (void *)&tee->msgprot_attrs + attr_id2index(base_attr_id) *
++		   sizeof(u32), attr_count * sizeof(u32));
++	return SBI_OK;
++}
++
++/**
++ * Send TEE message with response
++ */
++static int mpxy_tee_send_message_with_response(struct sbi_mpxy_channel *channel,
++					       u32 msg_id, void *msgbuf,
++					       u32 msg_len, void *respbuf,
++					       u32 resp_max_len,
++					       unsigned long *resp_len)
++{
++	struct mpxy_tee *tee =
++		container_of(channel, struct mpxy_tee, channel);
++	struct rpmi_tee_get_attributes_resp *attr_resp;
++	int rc = SBI_OK;
++
++	if (!tee->dispatcher)
++		return SBI_ENODEV;
++
++	switch (msg_id) {
++	case RPMI_TEE_SRV_GET_ATTRIBUTES:
++		if (resp_max_len < sizeof(*attr_resp))
++			return SBI_ENOMEM;
++		attr_resp = respbuf;
++		attr_resp->status = cpu_to_le32(RPMI_SUCCESS);
++		attr_resp->tee_impl_id = cpu_to_le32(tee->attrs.tee_impl_id);
++		attr_resp->comm_req_regs = cpu_to_le32(tee->attrs.comm_req_regs);
++		attr_resp->comm_resp_regs = cpu_to_le32(tee->attrs.comm_resp_regs);
++		*resp_len = sizeof(*attr_resp);
++		break;
++
++	case RPMI_TEE_SRV_COMMUNICATE:
++		/*
++		 * TEE_COMMUNICATE response format:
++		 *   Word 0:    STATUS (RPMI error code)
++		 *   Word 1..M: Implementation-specific data (XLEN-sized registers)
++		 *
++		 * Reserve space for STATUS, pass remaining buffer to dispatcher.
++		 * The response data size is determined by comm_resp_regs from
++		 * TEE attributes (e.g., 4 registers for OP-TEE = 32 bytes on RV64).
++		 */
++		if (resp_max_len < sizeof(s32)) {
++			rc = SBI_ENOMEM;
++			break;
++		}
++
++		if (tee->dispatcher->ops->communicate) {
++			unsigned long data_len = 0;
++			s32 *status = (s32 *)respbuf;
++			void *data_buf = (u8 *)respbuf + sizeof(s32);
++			u32 data_max_len = resp_max_len - sizeof(s32);
++
++			rc = tee->dispatcher->ops->communicate(
++				tee->dispatcher,
++				msgbuf, msg_len,
++				data_buf, data_max_len,
++				&data_len);
++
++			/* Set RPMI status based on dispatcher result */
++			if (rc) {
++				*status = cpu_to_le32(RPMI_ERR_FAILED);
++				*resp_len = sizeof(s32);
++			} else {
++				/*
++				 * Enter TEE domain if supported. This blocks
++				 * until TEE processing completes and the domain
++				 * switches back. After this returns, the response
++				 * data has been written to data_buf by the reqfwd
++				 * COMPLETE_CURRENT_MESSAGE handler.
++				 */
++				if (tee->dispatcher->ops->domain_enter) {
++					rc = tee->dispatcher->ops->domain_enter(
++						tee->dispatcher);
++					if (rc) {
++						*status = cpu_to_le32(RPMI_ERR_FAILED);
++						*resp_len = sizeof(s32);
++						break;
++					}
++				}
++
++				*status = cpu_to_le32(RPMI_SUCCESS);
++				*resp_len = sizeof(s32) + data_len;
++			}
++		} else {
++			((s32 *)respbuf)[0] = cpu_to_le32(RPMI_ERR_NOTSUPP);
++			*resp_len = sizeof(s32);
++		}
++		break;
++
++	default:
++		((u32 *)respbuf)[0] = cpu_to_le32(RPMI_ERR_NOTSUPP);
++		*resp_len = sizeof(u32);
++		break;
++	}
++
++	return rc;
++}
++
++/**
++ * Initialize TEE MPXY channel
++ *
++ * Each hart has its own TEE MPXY channel. The dispatcher handles any
++ * TEE-specific per-hart setup (e.g., OP-TEE's reqfwd channel binding).
++ */
++static int mpxy_tee_init(const void *fdt, int nodeoff,
++			 const struct fdt_match *match)
++{
++	struct mpxy_tee *tee;
++	const fdt32_t *val;
++	u32 channel_id;
++	int rc, len;
++
++	/* Allocate context for TEE MPXY */
++	tee = sbi_zalloc(sizeof(*tee));
++	if (!tee)
++		return SBI_ENOMEM;
++
++	/* Get channel ID from DT */
++	val = fdt_getprop(fdt, nodeoff, "riscv,sbi-mpxy-channel-id", &len);
++	if (len > 0 && val)
++		channel_id = fdt32_to_cpu(*val);
++	else {
++		rc = SBI_EINVAL;
++		goto fail_free;
++	}
++
++	/* Setup TEE dispatcher from device tree */
++	rc = tee_dispatcher_setup(fdt, nodeoff, &tee->dispatcher);
++	if (rc)
++		goto fail_free;
++
++	/* Get TEE attributes */
++	if (tee->dispatcher->ops->get_attributes) {
++		rc = tee->dispatcher->ops->get_attributes(
++			tee->dispatcher, &tee->attrs);
++		if (rc)
++			goto fail_free;
++	}
++
++	/* Setup MPXY channel */
++	tee->channel.channel_id = channel_id;
++	tee->channel.attrs.msg_proto_id = SBI_MPXY_MSGPROTO_RPMI_ID;
++	tee->channel.attrs.msg_proto_version = 1;
++	tee->channel.attrs.msg_data_maxlen = PAGE_SIZE;
++	tee->channel.attrs.msg_send_timeout = 0;
++	tee->channel.attrs.msg_completion_timeout = 0;
++	tee->channel.read_attributes = mpxy_tee_read_attributes;
++	tee->channel.send_message_with_response =
++		mpxy_tee_send_message_with_response;
++
++	/* Setup RPMI service group attributes */
++	tee->msgprot_attrs.servicegrp_id = RPMI_SRVGRP_TEE;
++	tee->msgprot_attrs.servicegrp_ver = 1;
++
++	/* Register MPXY channel */
++	rc = sbi_mpxy_register_channel(&tee->channel);
++	if (rc)
++		goto fail_free;
++
++	return SBI_OK;
++
++fail_free:
++	sbi_free(tee);
++	return rc;
++}
++
++/** Device tree match table */
++static const struct fdt_match tee_match[] = {
++	{
++		.compatible = "riscv,rpmi-mpxy-tee",
++		.data = NULL,
++	},
++	{},
++};
++
++/** TEE MPXY driver */
++const struct fdt_driver fdt_mpxy_rpmi_tee = {
++	.experimental = true,
++	.match_table = tee_match,
++	.init = mpxy_tee_init,
++};
+diff --git a/lib/utils/mpxy/objects.mk b/lib/utils/mpxy/objects.mk
+index 030a4ee4..9beb3d1c 100644
+--- a/lib/utils/mpxy/objects.mk
++++ b/lib/utils/mpxy/objects.mk
+@@ -32,3 +32,6 @@ libsbiutils-objs-$(CONFIG_FDT_MPXY_RPMI_MM) += mpxy/fdt_mpxy_rpmi_mm.o
+ 
+ carray-fdt_mpxy_drivers-$(CONFIG_FDT_MPXY_RPMI_REQFWD) += fdt_mpxy_rpmi_reqfwd
+ libsbiutils-objs-$(CONFIG_FDT_MPXY_RPMI_REQFWD) += mpxy/fdt_mpxy_rpmi_reqfwd.o
++
++carray-fdt_mpxy_drivers-$(CONFIG_FDT_MPXY_RPMI_TEE) += fdt_mpxy_rpmi_tee
++libsbiutils-objs-$(CONFIG_FDT_MPXY_RPMI_TEE) += mpxy/fdt_mpxy_rpmi_tee.o
+diff --git a/lib/utils/tee/objects.mk b/lib/utils/tee/objects.mk
+new file mode 100644
+index 00000000..9e484649
+--- /dev/null
++++ b/lib/utils/tee/objects.mk
+@@ -0,0 +1,8 @@
++#
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# Copyright (c) 2026 SiFive Inc.
++#
++
++libsbiutils-objs-$(CONFIG_FDT_TEE) += tee/tee_dispatcher.o
++libsbiutils-objs-$(CONFIG_FDT_TEE_OPTEE) += tee/optee_dispatcher.o
+diff --git a/lib/utils/tee/tee_dispatcher.c b/lib/utils/tee/tee_dispatcher.c
+new file mode 100644
+index 00000000..89ca5bcf
+--- /dev/null
++++ b/lib/utils/tee/tee_dispatcher.c
+@@ -0,0 +1,107 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 SiFive Inc.
++ *
++ * TEE Dispatcher Registry
++ */
++
++#include <libfdt.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_heap.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi_utils/tee/tee_dispatcher.h>
++
++/** List of registered TEE dispatchers */
++static SBI_LIST_HEAD(tee_dispatcher_list);
++
++static int tee_dispatcher_register(struct tee_dispatcher *dispatcher)
++{
++	struct tee_dispatcher *d;
++
++	if (!dispatcher || !dispatcher->ops)
++		return SBI_EINVAL;
++
++	/* Validate mandatory operations */
++	if (!dispatcher->ops->get_attributes ||
++	    !dispatcher->ops->communicate)
++		return SBI_EINVAL;
++
++	sbi_list_for_each_entry(d, &tee_dispatcher_list, node) {
++		if (d->impl_id == dispatcher->impl_id)
++			return SBI_EALREADY;
++	}
++
++	sbi_list_add_tail(&dispatcher->node, &tee_dispatcher_list);
++
++	return SBI_OK;
++}
++
++static struct tee_dispatcher *tee_dispatcher_find(u32 impl_id)
++{
++	struct tee_dispatcher *d;
++
++	sbi_list_for_each_entry(d, &tee_dispatcher_list, node) {
++		if (d->impl_id == impl_id)
++			return d;
++	}
++
++	return NULL;
++}
++
++/**
++ * Setup TEE dispatcher from device tree
++ */
++int tee_dispatcher_setup(const void *fdt, int nodeoff,
++			 struct tee_dispatcher **out_dispatcher)
++{
++	struct tee_dispatcher *dispatcher;
++	const fdt32_t *val;
++	u32 impl_id;
++	int rc, len;
++
++	if (!out_dispatcher)
++		return SBI_EINVAL;
++
++	/* Get TEE implementation ID from DT */
++	val = fdt_getprop(fdt, nodeoff, "tee-impl-id", &len);
++	if (!val || len < 4)
++		return SBI_EINVAL;
++
++	impl_id = fdt32_to_cpu(*val);
++
++	/* Check if dispatcher is already registered */
++	dispatcher = tee_dispatcher_find(impl_id);
++	if (dispatcher) {
++		*out_dispatcher = dispatcher;
++		return SBI_OK;
++	}
++
++	/* Allocate new dispatcher */
++	dispatcher = sbi_zalloc(sizeof(*dispatcher));
++	if (!dispatcher)
++		return SBI_ENOMEM;
++
++	/* Setup dispatcher based on implementation ID */
++	switch (impl_id) {
++	/* Placeholder - TEE implementation will be added here */
++	default:
++		rc = SBI_ENODEV;
++		break;
++	}
++
++	if (rc) {
++		sbi_free(dispatcher);
++		return rc;
++	}
++
++	/* Register dispatcher */
++	rc = tee_dispatcher_register(dispatcher);
++	if (rc) {
++		sbi_free(dispatcher);
++		return rc;
++	}
++
++	*out_dispatcher = dispatcher;
++	return SBI_OK;
++}
+diff --git a/platform/generic/configs/defconfig b/platform/generic/configs/defconfig
+index 2b5aab70..161240f2 100644
+--- a/platform/generic/configs/defconfig
++++ b/platform/generic/configs/defconfig
+@@ -74,3 +74,4 @@ CONFIG_FDT_MPXY_RPMI_PERFORMANCE=y
+ CONFIG_FDT_MPXY_RPMI_SYSMSI=y
+ CONFIG_FDT_MPXY_RPMI_MM=y
+ CONFIG_FDT_MPXY_RPMI_REQFWD=y
++CONFIG_FDT_MPXY_RPMI_TEE=y
+-- 
+2.25.1
+

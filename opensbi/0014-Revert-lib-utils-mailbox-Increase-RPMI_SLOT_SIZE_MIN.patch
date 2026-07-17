@@ -1,0 +1,29 @@
+From a1cdb6f4c7f511e3d0d41fc89495aefbd559e0b7 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Thu, 11 Jun 2026 14:19:02 +0800
+Subject: [PATCH 14/14] Revert "lib: utils: mailbox: Increase
+ RPMI_SLOT_SIZE_MIN to 128"
+
+This reverts commit 502b9995e49acdb6a818cd47a8d0e3d96f2cc5b7.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ include/sbi_utils/mailbox/rpmi_msgprot.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/include/sbi_utils/mailbox/rpmi_msgprot.h b/include/sbi_utils/mailbox/rpmi_msgprot.h
+index 6ed01124..2174f836 100644
+--- a/include/sbi_utils/mailbox/rpmi_msgprot.h
++++ b/include/sbi_utils/mailbox/rpmi_msgprot.h
+@@ -73,7 +73,7 @@
+ #define RPMI_MSG_DATA_SIZE(__slot_size)		((__slot_size) - RPMI_MSG_HDR_SIZE)
+ 
+ /** Minimum slot size in bytes */
+-#define RPMI_SLOT_SIZE_MIN			(128)
++#define RPMI_SLOT_SIZE_MIN			(64)
+ 
+ #define RPMI_REQFWD_FIFO_SLOT_SIZE		(128)
+ 
+-- 
+2.25.1
+
