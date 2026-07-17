@@ -1,0 +1,26 @@
+From 75c3a21d46d6dc48fc28dee20d9c63c0e019376d Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Mon, 23 Jun 2025 00:12:44 +0800
+Subject: [PATCH 12/14] [TEMP] disable CONFIG_SERIAL_SEMIHOSTING
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ platform/generic/configs/defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/platform/generic/configs/defconfig b/platform/generic/configs/defconfig
+index 7d7b99cc..db2bb3f6 100644
+--- a/platform/generic/configs/defconfig
++++ b/platform/generic/configs/defconfig
+@@ -58,7 +58,7 @@ CONFIG_FDT_SERIAL_SIFIVE=y
+ CONFIG_FDT_SERIAL_LITEX=y
+ CONFIG_FDT_SERIAL_UART8250=y
+ CONFIG_FDT_SERIAL_XILINX_UARTLITE=y
+-CONFIG_SERIAL_SEMIHOSTING=y
++# CONFIG_SERIAL_SEMIHOSTING is not set
+ CONFIG_FDT_SUSPEND=y
+ CONFIG_FDT_SUSPEND_RPMI=y
+ CONFIG_FDT_SUSPEND_SIFIVE_SMC0=y
+-- 
+2.25.1
+

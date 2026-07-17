@@ -1,0 +1,34 @@
+From baa65096b6792ab11adfe3b131f7e30d5ee28403 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Sat, 11 Jan 2025 09:55:26 +0800
+Subject: [PATCH 01/16] riscv: Add CONFIG_SPL_OPTEE_LOAD_ADDR
+
+Allow specifying load address of OP-TEE binary. It is
+recommended that the specified address aligns with the
+base address of an PMP-protected NAPOT region and matches
+the CFG_TDDRAM_START configuration in OP-TEE.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Reviewed-by: Leo Yu-Chi Liang <ycliang@andestech.com>
+(cherry picked from commit 47f080846a533351538f083cf030dec050fcfd50)
+---
+ arch/riscv/Kconfig | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/riscv/Kconfig b/arch/riscv/Kconfig
+index 043d963f634..ecd8686d451 100644
+--- a/arch/riscv/Kconfig
++++ b/arch/riscv/Kconfig
+@@ -572,4 +572,10 @@ config SPL_LOAD_FIT_OPENSBI_OS_BOOT
+ 	  This is a shortcut boot flow, from u-boot SPL -> OpenSBI -> u-boot proper
+ 	  -> linux to u-boot SPL -> OpenSBI -> linux.
+ 
++config SPL_OPTEE_LOAD_ADDR
++	hex "OP-TEE Trusted OS image load address"
++	depends on OPTEE
++	help
++	  Load address of the OP-TEE binary.
++
+ endmenu
+-- 
+2.25.1

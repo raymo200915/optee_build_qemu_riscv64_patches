@@ -1,0 +1,32 @@
+From f9a85637619bd81e0875e2faff49524df97e0189 Mon Sep 17 00:00:00 2001
+From: Yu Chien Peter Lin <peterlin@andestech.com>
+Date: Tue, 16 Apr 2024 14:56:57 +0800
+Subject: [PATCH 05/16] qemu-riscv64_spl_defconfig: Enlarge malloc pool
+
+Adjust CONFIG_SPL_SYS_MALLOC_SIZE to fix the boot failure:
+
+  U-Boot SPL 2024.04-rc3-00075-gdb66fe3fa3-dirty (Apr 16 2024 - 14:55:40 +0800)
+  Trying to boot from RAM
+  Could not get FIT buffer of 1482152 bytes
+          check CONFIG_SPL_SYS_MALLOC_SIZE
+
+Signed-off-by: Yu Chien Peter Lin <peterlin@andestech.com>
+(cherry picked from commit d8f08dccbc227f2d656133f59dc34644224a9d32)
+---
+ configs/qemu-riscv64_spl_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/qemu-riscv64_spl_defconfig b/configs/qemu-riscv64_spl_defconfig
+index 618036a2cba..f1791dfe575 100644
+--- a/configs/qemu-riscv64_spl_defconfig
++++ b/configs/qemu-riscv64_spl_defconfig
+@@ -19,6 +19,7 @@ CONFIG_DISPLAY_CPUINFO=y
+ CONFIG_DISPLAY_BOARDINFO=y
+ CONFIG_SPL_MAX_SIZE=0x100000
+ CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_SYS_MALLOC_SIZE=0x0200000
+ CONFIG_SPL_OPTEE_LOAD_ADDR=0xf1000000
+ # CONFIG_CMD_MII is not set
+ CONFIG_SYS_RELOC_GD_ENV_ADDR=y
+-- 
+2.25.1

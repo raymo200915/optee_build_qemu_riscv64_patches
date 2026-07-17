@@ -1,0 +1,117 @@
+From 71943fd54a756b662f040aef39f01784de65e6b9 Mon Sep 17 00:00:00 2001
+From: Yu-Chien Peter Lin <peter.lin@sifive.com>
+Date: Tue, 9 Jun 2026 15:37:37 +0800
+Subject: [PATCH 13/14] lib: utils: mpxy: Split REQFWD FIFO and protocol slots
+
+Use dedicated 128-byte REQFWD FIFO storage while keeping
+retrieve responses bounded by the RPMI protocol slot size.
+This lets OP-TEE forward full register contexts through
+chunked retrieval without overflowing the 64-byte response
+buffer.
+
+Signed-off-by: Yu-Chien Peter Lin <peter.lin@sifive.com>
+---
+ include/sbi_utils/mailbox/rpmi_msgprot.h |  2 ++
+ lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c    |  7 +++----
+ lib/utils/mpxy/fdt_mpxy_rpmi_tee.c       | 19 +++++++++++++------
+ 3 files changed, 18 insertions(+), 10 deletions(-)
+
+diff --git a/include/sbi_utils/mailbox/rpmi_msgprot.h b/include/sbi_utils/mailbox/rpmi_msgprot.h
+index 099f941b..6ed01124 100644
+--- a/include/sbi_utils/mailbox/rpmi_msgprot.h
++++ b/include/sbi_utils/mailbox/rpmi_msgprot.h
+@@ -75,6 +75,8 @@
+ /** Minimum slot size in bytes */
+ #define RPMI_SLOT_SIZE_MIN			(128)
+ 
++#define RPMI_REQFWD_FIFO_SLOT_SIZE		(128)
++
+ /** Name length of 16 characters */
+ #define RPMI_NAME_CHARS_MAX			(16)
+ 
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+index 4076fab7..19c5144e 100644
+--- a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+@@ -21,7 +21,7 @@
+ /** RPMI Message */
+ struct rpmi_message_slot {
+ 	struct rpmi_message_header header;
+-	u8 data[RPMI_MSG_DATA_SIZE(RPMI_SLOT_SIZE_MIN)];
++	u8 data[RPMI_MSG_DATA_SIZE(RPMI_REQFWD_FIFO_SLOT_SIZE)];
+ 
+ 	/* Sender RX address. Should be MPXY shared memory */
+ 	void *sender_rx;
+@@ -113,8 +113,7 @@ static int retrieve_message(struct mpxy_reqfwd *reqfwd,
+ 	}
+ 
+ 	/* Calculate chunk size based on available buffer space */
+-	available_space = rx_max_len - offsetof(struct rpmi_reqfwd_retrieve_current_message_resp,
+-						 request_message);
++	available_space = RPMI_MSG_DATA_SIZE(RPMI_SLOT_SIZE_MIN) - offsetof(struct rpmi_reqfwd_retrieve_current_message_resp, request_message);
+ 	chunk_size = datalen - start_index;
+ 	if (chunk_size > available_space)
+ 		chunk_size = available_space;
+@@ -170,7 +169,7 @@ int mpxy_reqfwd_forward_message(struct sbi_mpxy_channel *channel,
+ 	struct mpxy_reqfwd *reqfwd;
+ 	struct rpmi_message_slot msg;
+ 
+-	if (!tx || tx_len > RPMI_MSG_DATA_SIZE(RPMI_SLOT_SIZE_MIN))
++	if (!tx || tx_len > RPMI_MSG_DATA_SIZE(RPMI_REQFWD_FIFO_SLOT_SIZE))
+ 		return SBI_EINVAL;
+ 
+ 	reqfwd = container_of(channel, struct mpxy_reqfwd, channel);
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+index 6f673ffe..73539b1f 100644
+--- a/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+@@ -76,6 +76,7 @@ static int mpxy_tee_send_message_with_response(struct sbi_mpxy_channel *channel,
+ 	struct mpxy_tee *tee =
+ 		container_of(channel, struct mpxy_tee, channel);
+ 	struct rpmi_tee_get_attributes_resp *attr_resp;
++	s32 *status = (s32 *)respbuf;
+ 	int rc = SBI_OK;
+ 
+ 	if (!tee->dispatcher)
+@@ -110,9 +111,8 @@ static int mpxy_tee_send_message_with_response(struct sbi_mpxy_channel *channel,
+ 
+ 		if (tee->dispatcher->ops->communicate) {
+ 			unsigned long data_len = 0;
+-			s32 *status = (s32 *)respbuf;
+-			void *data_buf = (u8 *)respbuf + sizeof(s32);
+-			u32 data_max_len = resp_max_len - sizeof(s32);
++			void *data_buf = (u8 *)respbuf + sizeof(u32);
++			u32 data_max_len = resp_max_len - sizeof(u32);
+ 
+ 			rc = tee->dispatcher->ops->communicate(
+ 				tee->dispatcher,
+@@ -143,16 +143,23 @@ static int mpxy_tee_send_message_with_response(struct sbi_mpxy_channel *channel,
+ 				}
+ 
+ 				*status = cpu_to_le32(RPMI_SUCCESS);
+-				*resp_len = sizeof(s32) + data_len;
++				/*
++				 * data_len may be the REQFWD RETRIEVE
++				 * response length when resuming a waiting
++				 * OP-TEE domain.
++				 * It already includes the RPMI status/header.
++				 * Should not add the TEE status word here.
++				 */
++				*resp_len = data_len;
+ 			}
+ 		} else {
+-			((s32 *)respbuf)[0] = cpu_to_le32(RPMI_ERR_NOTSUPP);
++			*status = cpu_to_le32(RPMI_ERR_NOTSUPP);
+ 			*resp_len = sizeof(s32);
+ 		}
+ 		break;
+ 
+ 	default:
+-		((u32 *)respbuf)[0] = cpu_to_le32(RPMI_ERR_NOTSUPP);
++		*status = cpu_to_le32(RPMI_ERR_NOTSUPP);
+ 		*resp_len = sizeof(u32);
+ 		break;
+ 	}
+-- 
+2.25.1
+
