@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai>
+Date: Tue, 21 Jul 2026 12:00:00 +0000
+Subject: [PATCH] [TEST] qemu riscv: log fdt handoff and tee nodes
+
+diff --git a/board/emulation/qemu-riscv/qemu-riscv.c b/board/emulation/qemu-riscv/qemu-riscv.c
+index ce5bc34ca71..2a41b73c363 100644
+--- a/board/emulation/qemu-riscv/qemu-riscv.c
++++ b/board/emulation/qemu-riscv/qemu-riscv.c
+@@ -15,6 +15,8 @@
+ #include <virtio_types.h>
+ #include <virtio.h>
+ 
++DECLARE_GLOBAL_DATA_PTR;
++
+ #if IS_ENABLED(CONFIG_MTD_NOR_FLASH)
+ int is_flash_available(void)
+ {
+@@ -28,6 +30,34 @@ int is_flash_available(void)
+ 
+ int board_late_init(void)
+ {
++	void *fw_fdt = (void *)(uintptr_t)gd->arch.firmware_fdt_addr;
++	int fw_optee = -1, fw_tee = -1, fw_reqfwd = -1;
++	int gd_optee = -1, gd_tee = -1, gd_reqfwd = -1;
++
++	if (fw_fdt && !fdt_check_header(fw_fdt)) {
++		fw_optee = fdt_node_offset_by_compatible(fw_fdt, -1,
++							 "linaro,optee-tz");
++		fw_tee = fdt_node_offset_by_compatible(fw_fdt, -1,
++						       "riscv,rpmi-mpxy-tee");
++		fw_reqfwd = fdt_node_offset_by_compatible(fw_fdt, -1,
++							  "riscv,sbi-mpxy-reqfwd");
++	}
++
++	if (gd->fdt_blob && !fdt_check_header(gd->fdt_blob)) {
++		gd_optee = fdt_node_offset_by_compatible(gd->fdt_blob, -1,
++							 "linaro,optee-tz");
++		gd_tee = fdt_node_offset_by_compatible(gd->fdt_blob, -1,
++						       "riscv,rpmi-mpxy-tee");
++		gd_reqfwd = fdt_node_offset_by_compatible(gd->fdt_blob, -1,
++							  "riscv,sbi-mpxy-reqfwd");
++	}
++
++	log_info("[TEST] qemu-riscv fw_fdt=%p gd_fdt=%p fdtcontroladdr=%s fdt_addr_r=%s\n",
++		 fw_fdt, gd->fdt_blob, env_get("fdtcontroladdr"),
++		 env_get("fdt_addr_r"));
++	log_info("[TEST] qemu-riscv fw nodes optee=%d tee=%d reqfwd=%d ; gd nodes optee=%d tee=%d reqfwd=%d\n",
++		 fw_optee, fw_tee, fw_reqfwd, gd_optee, gd_tee, gd_reqfwd);
++
+ 	/* start usb so that usb keyboard can be used as input device */
+ 	if (CONFIG_IS_ENABLED(USB_KEYBOARD))
+ 		usb_init();
+-- 
+2.54.0
+

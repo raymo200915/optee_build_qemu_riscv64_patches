@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai>
+Date: Tue, 21 Jul 2026 12:00:00 +0000
+Subject: [PATCH] [TEST] mpxy: log tee and reqfwd message flow
+
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+index 19c5144e..c25becf0 100644
+--- a/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_reqfwd.c
+@@ -256,6 +256,10 @@ static int mpxy_reqfwd_send_message_withresp(struct sbi_mpxy_channel *channel,
+ 				dispatcher = mpxy_tee_get_dispatcher(tee_channel);
+ 				if (dispatcher && dispatcher->ops &&
+ 				    dispatcher->ops->domain_exit) {
++					sbi_printf("[TEST] reqfwd retrieve empty -> domain_exit hart=%u chan=%u ack_len=%lu\n",
++						   reqfwd->hartid,
++						   reqfwd->channel.channel_id,
++						   reqfwd->ack_len);
+ 					*ack_len = reqfwd->ack_len;
+ 					reqfwd->ack_len = 0;
+ 					/* TEE use case: save state before domain_exit */
+@@ -264,6 +268,10 @@ static int mpxy_reqfwd_send_message_withresp(struct sbi_mpxy_channel *channel,
+ 					reqfwd->rx_max_len = rx_max_len;
+ 
+ 					dispatcher->ops->domain_exit(dispatcher);
++					sbi_printf("[TEST] reqfwd domain_exit returned hart=%u chan=%u ack_len=%lu\n",
++						   reqfwd->hartid,
++						   reqfwd->channel.channel_id,
++						   *ack_len);
+ 					return SBI_OK;
+ 				}
+ 			}
+@@ -284,6 +292,10 @@ static int mpxy_reqfwd_send_message_withresp(struct sbi_mpxy_channel *channel,
+ 		u32 num_messages;
+ 
+ 		if (current_msg->header.servicegroup_id) {
++			sbi_printf("[TEST] reqfwd complete hart=%u chan=%u tx_len=%u svcgrp=%u svc=%u\n",
++				   reqfwd->hartid, reqfwd->channel.channel_id,
++				   tx_len, current_msg->header.servicegroup_id,
++				   current_msg->header.service_id);
+ 			/* Apply transformation callback if provided */
+ 			if (current_msg->transform_fn) {
+ 				rc = current_msg->transform_fn(
+@@ -292,6 +304,9 @@ static int mpxy_reqfwd_send_message_withresp(struct sbi_mpxy_channel *channel,
+ 					current_msg->sender_rx_max_len,
+ 					&reqfwd->ack_len);
+ 				if (rc) {
++					sbi_printf("[TEST] reqfwd transform failed rc=%d hart=%u chan=%u\n",
++						   rc, reqfwd->hartid,
++						   reqfwd->channel.channel_id);
+ 					resp->status = cpu_to_le32(RPMI_ERR_FAILED);
+ 					resp->num_messages = cpu_to_le32(0);
+ 					*ack_len = sizeof(*resp);
+@@ -305,6 +320,9 @@ static int mpxy_reqfwd_send_message_withresp(struct sbi_mpxy_channel *channel,
+ 			sbi_memset(current_msg, 0, sizeof(*current_msg));
+ 
+ 			num_messages = sbi_fifo_avail(&reqfwd->msg_fifo);
++			sbi_printf("[TEST] reqfwd complete done hart=%u chan=%u ack_len=%lu remaining=%u\n",
++				   reqfwd->hartid, reqfwd->channel.channel_id,
++				   reqfwd->ack_len, num_messages);
+ 
+ 			resp->status = cpu_to_le32(RPMI_SUCCESS);
+ 			resp->num_messages = cpu_to_le32(num_messages);
+@@ -350,6 +368,8 @@ static int mpxy_reqfwd_init(const void *fdt, int nodeoff,
+ 		sbi_panic("Failed to parse hartid from parent CPU node");
+ 
+ 	reqfwd->hartid = hartid;
++	sbi_printf("[TEST] reqfwd init hart=%u chan=%u nodeoff=%d\n",
++		   hartid, channel_id, nodeoff);
+ 	reqfwd->channel.channel_id = channel_id;
+ 	reqfwd->channel.read_attributes = mpxy_reqfwd_read_attributes;
+ 	reqfwd->channel.send_message_with_response =
+diff --git a/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+index 73539b1f..b124ebd2 100644
+--- a/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
++++ b/lib/utils/mpxy/fdt_mpxy_rpmi_tee.c
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include <libfdt.h>
++#include <sbi/sbi_console.h>
+ #include <sbi/sbi_error.h>
+ #include <sbi/sbi_heap.h>
+ #include <sbi/sbi_mpxy.h>
+@@ -114,12 +115,20 @@
+ 			void *data_buf = (u8 *)respbuf + sizeof(u32);
+ 			u32 data_max_len = resp_max_len - sizeof(u32);
+ 
++			sbi_printf("[TEST] tee comm hart=%u chan=%u msg_len=%u resp_max=%u\n",
++				   tee->hartid, tee->channel.channel_id,
++				   msg_len, data_max_len);
++
+ 			rc = tee->dispatcher->ops->communicate(
+ 				tee->dispatcher,
+ 				msgbuf, msg_len,
+ 				data_buf, data_max_len,
+ 				&data_len);
+ 
++			sbi_printf("[TEST] tee comm queued rc=%d data_len=%lu hart=%u chan=%u\n",
++				   rc, data_len, tee->hartid,
++				   tee->channel.channel_id);
++
+ 			/* Set RPMI status based on dispatcher result */
+ 			if (rc) {
+ 				*status = cpu_to_le32(RPMI_ERR_FAILED);
+@@ -133,8 +142,15 @@
+ 				 * COMPLETE_CURRENT_MESSAGE handler.
+ 				 */
+ 				if (tee->dispatcher->ops->domain_enter) {
++					sbi_printf("[TEST] tee domain_enter hart=%u chan=%u\n",
++						   tee->hartid,
++						   tee->channel.channel_id);
+ 					rc = tee->dispatcher->ops->domain_enter(
+ 						tee->dispatcher);
++					sbi_printf("[TEST] tee domain_enter done rc=%d hart=%u chan=%u data_len=%lu\n",
++						   rc, tee->hartid,
++						   tee->channel.channel_id,
++						   data_len);
+ 					if (rc) {
+ 						*status = cpu_to_le32(RPMI_ERR_FAILED);
+ 						*resp_len = sizeof(s32);
+@@ -251,6 +267,8 @@
+ 		goto fail_free;
+ 
+ 	tee->hartid = hartid;
++	sbi_printf("[TEST] tee init hart=%u chan=%u nodeoff=%d\n",
++		   hartid, channel_id, nodeoff);
+ 
+ 	/* Setup TEE dispatcher from device tree */
+ 	rc = tee_dispatcher_setup(fdt, nodeoff, &tee->dispatcher);

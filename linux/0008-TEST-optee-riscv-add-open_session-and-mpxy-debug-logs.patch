@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai>
+Date: Tue, 21 Jul 2026 12:00:00 +0000
+Subject: [PATCH] [TEST] optee riscv: add open_session and mpxy debug logs
+
+diff --git a/drivers/tee/optee/call.c b/drivers/tee/optee/call.c
+index b1704f7d13a2..cfc6425a6988 100644
+--- a/drivers/tee/optee/call.c
++++ b/drivers/tee/optee/call.c
+@@ -410,12 +410,18 @@ int optee_open_session(struct tee_context *ctx,
+ 		goto out;
+ 	}
+ 
++	pr_info("optee [TEST]: open_session enter shm=%p offs=%u num_params=%u clnt_login=%u\n",
++		shm, offs, arg->num_params, arg->clnt_login);
++
+ 	if (optee->ops->do_call_with_arg(ctx, shm, offs,
+ 					 sess->use_sys_thread)) {
+ 		msg_arg->ret = TEEC_ERROR_COMMUNICATION;
+ 		msg_arg->ret_origin = TEEC_ORIGIN_COMMS;
+ 	}
+ 
++	pr_info("optee [TEST]: open_session done rc=%d msg_ret=0x%x origin=0x%x session=0x%x\n",
++		rc, msg_arg->ret, msg_arg->ret_origin, msg_arg->session);
++
+ 	if (msg_arg->ret == TEEC_SUCCESS) {
+ 		/* A new session has been created, add it to the list. */
+ 		sess->session_id = msg_arg->session;
+diff --git a/drivers/tee/optee/conduit_riscv.c b/drivers/tee/optee/conduit_riscv.c
+index 6d5d8c2ac958..6b7491476999 100644
+--- a/drivers/tee/optee/conduit_riscv.c
++++ b/drivers/tee/optee/conduit_riscv.c
+@@ -152,9 +152,18 @@ static void optee_riscv_sbi_mpxy(unsigned long a0, unsigned long a1,
+ 	struct rpmi_mbox_message msg = {0};
+ 	int ret;
+ 
++	pr_info("optee [TEST]: mpxy tx cpu=%d a0=%#lx a1=%#lx a2=%#lx a3=%#lx a4=%#lx a5=%#lx a6=%#lx a7=%#lx\n",
++		raw_smp_processor_id(), a0, a1, a2, a3, a4, a5, a6, a7);
++
+ 	rpmi_mbox_init_send_with_response(&msg, RPMI_TEE_SRV_COMMUNICATE,
+ 					  &tx, sizeof(tx), &rx, sizeof(rx));
+ 	ret = __mpxy_mbox_send_message(&msg);
++	pr_info("optee [TEST]: mpxy tx done ret=%d status=%d rx.a0=%#llx rx.a1=%#llx rx.a2=%#llx rx.a3=%#llx\n",
++		ret, le32_to_cpu(rx.status),
++		(unsigned long long)rpmi_xlen_to_cpu(rx.a0),
++		(unsigned long long)rpmi_xlen_to_cpu(rx.a1),
++		(unsigned long long)rpmi_xlen_to_cpu(rx.a2),
++		(unsigned long long)rpmi_xlen_to_cpu(rx.a3));
+ 	if (ret) {
+ 		pr_err_ratelimited(
+ 			"%s: TEE MPXY messaging failed, errno: %d\n",
+@@ -265,14 +274,16 @@ static int riscv_mpxy_mbox_probe(struct device *dev)
+ 
+         /* Save the maximum message data size of mailbox channel */
+         rpmi_mbox_init_get_attribute(&msg, RPMI_MBOX_ATTR_MAX_MSG_DATA_SIZE);
+-        ret = __mpxy_mbox_send_message(&msg);
+-        if (ret) {
+-                dev_err_probe(dev, ret, "Failed to get max msg data size\n");
+-                goto fail_free_channel;
+-        }
+-        context->max_msg_data_size = msg.attr.value;
++	ret = __mpxy_mbox_send_message(&msg);
++	if (ret) {
++		dev_err_probe(dev, ret, "Failed to get max msg data size\n");
++		goto fail_free_channel;
++	}
++	context->max_msg_data_size = msg.attr.value;
++	pr_info("optee [TEST]: probed RPMI mailbox max_msg_data_size=%u nr_cpus=%u\n",
++		context->max_msg_data_size, nr_cpus);
+ 
+-        return 0;
++	return 0;
+ 
+ fail_free_channel:
+         for (cpuid = 0; cpuid < nr_cpus; cpuid++) {
+-- 
+2.54.0
+
