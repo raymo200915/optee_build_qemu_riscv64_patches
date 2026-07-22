@@ -1,0 +1,34 @@
+From 76e6bb4f941673dde2c5cd43820482d22b00f091 Mon Sep 17 00:00:00 2001
+From: Yu Chien Peter Lin <peterlin@andestech.com>
+Date: Fri, 11 Oct 2024 09:43:41 +0800
+Subject: [PATCH] Revert "fdt: automatically add /chosen/kaslr-seed if DM_RNG
+ is enabled"
+
+This reverts commit ea955eea4f662b7e37d74228fed0c9147e6dba88.
+---
+ boot/fdt_support.c | 9 ---------
+ 1 file changed, 9 deletions(-)
+
+diff --git a/boot/fdt_support.c b/boot/fdt_support.c
+index 2392027d40b..f0dfa7db855 100644
+--- a/boot/fdt_support.c
++++ b/boot/fdt_support.c
+@@ -344,15 +344,6 @@ int fdt_chosen(void *fdt)
+ 	if (nodeoffset < 0)
+ 		return nodeoffset;
+ 
+-	/* if DM_RNG enabled automatically inject kaslr-seed node unless:
+-	 * CONFIG_MEASURED_BOOT enabled: as dt modifications break measured boot
+-	 * CONFIG_ARMV8_SEC_FIRMWARE_SUPPORT enabled: as that implementation does not use dm yet
+-	 */
+-	if (IS_ENABLED(CONFIG_DM_RNG) &&
+-	    !IS_ENABLED(CONFIG_MEASURED_BOOT) &&
+-	    !IS_ENABLED(CONFIG_ARMV8_SEC_FIRMWARE_SUPPORT))
+-		fdt_kaslrseed(fdt, false);
+-
+ 	if (IS_ENABLED(CONFIG_BOARD_RNG_SEED) && !board_rng_seed(&buf)) {
+ 		err = fdt_setprop(fdt, nodeoffset, "rng-seed",
+ 				  abuf_data(&buf), abuf_size(&buf));
+-- 
+2.25.1
+
